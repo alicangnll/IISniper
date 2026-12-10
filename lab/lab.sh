@@ -66,13 +66,21 @@ cmd_up() {
     docker rm -f "$NAME" >/dev/null 2>&1 || true
     docker run -d --name "$NAME" -p "${BIND}:${PORT}:80" "$NAME" >/dev/null
 
+    local probe_host="$BIND"
+    if [ "$probe_host" = "0.0.0.0" ] || [ "$probe_host" = "::" ]; then
+        probe_host="127.0.0.1"
+    fi
     local code="" i
     for i in $(seq 1 60); do
-        code="$(curl -s -o /dev/null -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)"
+        code="$(curl -s -o /dev/null -w '%{http_code}' "http://${probe_host}:${PORT}/" || true)"
         [ "$code" = "200" ] && break
         sleep 2
     done
-    [ "$code" = "200" ] || die "the lab did not answer on http://127.0.0.1:${PORT}/ (last HTTP '$code'); try: docker logs $NAME"
+    [ "$code" = "200" ] || die "the lab did not answer on http://${probe_host}:${PORT}/ (last HTTP '$code'); try: docker logs $NAME"
+
+    if ! ps1 '& "$env:windir\system32\inetsrv\appcmd.exe" list config -section:system.webServer/handlers' | tr -d '\r' | grep -q 'PageHandlerFactory-Integrated-4\.0'; then
+        die "IIS does not have the ASP.NET 4.x handler (PageHandlerFactory-Integrated-4.0) registered"
+    fi
 
     local version state
     version="$(ps1 '(Get-Item $env:windir\Microsoft.NET\Framework64\v4.0.30319\System.Web.dll).VersionInfo.FileVersion' | tr -d '\r')"
@@ -90,7 +98,11 @@ cmd_up() {
 
 cmd_test() {
     [ -s "$CANDIDATES" ] || die "no $CANDIDATES; run '$0 up' first"
-    local target="${LAB_HOST:-127.0.0.1:${PORT}}" python="${PYTHON:-python3}" cmd="${LAB_CMD-whoami}"
+    local default_host="$BIND"
+    if [ "$default_host" = "0.0.0.0" ] || [ "$default_host" = "::" ]; then
+        default_host="127.0.0.1"
+    fi
+    local target="${LAB_HOST:-${default_host}:${PORT}}" python="${PYTHON:-python3}" cmd="${LAB_CMD-whoami}"
     local args=(--body --raw --scan -v --winsxs-file "$CANDIDATES")
     [ -n "$cmd" ] && args+=(--cmd "$cmd")
     echo "lab: iisniper against http://$target"
