@@ -62,6 +62,11 @@ cd IISniper
 
 # Run against a target
 python3 iisniper.py -u https://target.com --body --raw -v
+
+# Or install it as a command (PREFIX=/usr puts it in /usr/bin on Linux;
+# /usr/bin is read-only on macOS, so the default /usr/local/bin is used there)
+sudo ./install.sh
+iisniper -u https://target.com --body --raw -v
 ```
 
 ---
@@ -101,11 +106,12 @@ usage: iisniper.py [-h] -u URL [--timeout TIMEOUT] [--verify] [--json]
 NemesIIS (CVE-2026-142748) — Pre-Auth RCE for IIS + ASP.NET Framework
 
 options:
-  -u, --url URL         Target base URL
+  -u, --url URL         Target base URL (a path such as /owa is used as the application root)
   --timeout TIMEOUT     Request timeout (default: 20)
   --verify              Verify TLS certificate
   --json                Output results as JSON
   --depth DEPTH         Traversal depth (default: 14)
+  --walkout N           Number of /.../ segments used to leave the web root (default: 4; deep roots such as Exchange /owa need 8)
   --scan                Scan all WinSxS paths and depths
   --bypass              Try WAF bypass variants
   -v, --verbose         Verbose output
@@ -205,7 +211,7 @@ x86_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15744.161_none_e43af07bbe6f8f08
 x86_netfx4-aspnet_webadmin_b03f5f7f11d50a3a_4.0.15552.17062_none_5c076eac410995cb
 ```
 
-Use `--scan` to test all paths.
+Use `--scan` to test all paths. With `--scan` or `--bypass`, the tool also tries the `ASP.NETWebAdminFiles/default.aspx` copies under `C:\Windows\Microsoft.NET\Framework[64]` (`v2.0.50727` and `v4.0.30319`).
 
 ---
 
@@ -242,6 +248,7 @@ alert http any any -> any any (msg:"NemesIIS Exploit Attempt"; \
 IISniper/
 ├── iisniper.py          # Main exploit tool
 ├── winsxs.txt           # WinSxS directory candidates
+├── install.sh           # Installs iisniper into PREFIX/bin (default /usr/local)
 ├── README.md            # This file
 ├── banner.jpg           # Repository banner
 ├── logo.jpg             # Project logo
