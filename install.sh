@@ -1,16 +1,18 @@
 #!/bin/sh
-# Installs iisniper as a command: ./install.sh  (change the location with PREFIX=/usr)
+# Installs iisniper into /opt/iisniper and links it into PREFIX/bin: ./install.sh
 set -eu
 
 PREFIX="${PREFIX:-/usr/local}"
+LIBDIR="${LIBDIR:-/opt/iisniper}"
 BINDIR="$PREFIX/bin"
-SRC="$(dirname "$0")/iisniper.py"
-DEST="$BINDIR/iisniper"
+SRC="$(dirname "$0")"
 
-if [ ! -f "$SRC" ]; then
-    echo "iisniper.py not found next to install.sh: $SRC" >&2
-    exit 1
-fi
+for f in iisniper.py winsxs.txt; do
+    if [ ! -f "$SRC/$f" ]; then
+        echo "$f not found next to install.sh ($SRC)" >&2
+        exit 1
+    fi
+done
 
 if ! command -v python3 >/dev/null 2>&1; then
     echo "python3 not found; IISniper needs Python 3.8 or newer" >&2
@@ -29,12 +31,21 @@ case "$(uname -s):$BINDIR" in
         ;;
 esac
 
-if [ -d "$BINDIR" ] && [ ! -w "$BINDIR" ]; then
-    echo "$BINDIR is not writable; run: sudo PREFIX=\"$PREFIX\" \"$0\"" >&2
-    exit 1
-fi
+for dir in "$LIBDIR" "$BINDIR"; do
+    d="$dir"
+    while [ ! -d "$d" ]; do
+        d="$(dirname "$d")"
+    done
+    if [ ! -w "$d" ]; then
+        echo "$dir is not writable; run: sudo PREFIX=\"$PREFIX\" LIBDIR=\"$LIBDIR\" \"$0\"" >&2
+        exit 1
+    fi
+done
 
-mkdir -p "$BINDIR"
-install -m 0755 "$SRC" "$DEST"
-echo "Installed $DEST"
+mkdir -p "$LIBDIR" "$BINDIR"
+install -m 0755 "$SRC/iisniper.py" "$LIBDIR/iisniper.py"
+install -m 0644 "$SRC/winsxs.txt" "$LIBDIR/winsxs.txt"
+ln -sfn "$LIBDIR/iisniper.py" "$BINDIR/iisniper"
+echo "Installed $LIBDIR/iisniper.py and winsxs.txt"
+echo "Linked $BINDIR/iisniper -> $LIBDIR/iisniper.py"
 echo "Run: iisniper -u https://target.com --body --raw -v"
