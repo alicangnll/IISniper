@@ -13,7 +13,10 @@
 #
 # Environment variables:
 #   LAB_BACKEND=qemu          Backend for `up`: qemu (default, native macOS) or docker (dockurr/windows)
-#   LAB_OS=2025               Docker mode: Windows Server edition (2025, 2022, 2019, 2016; default 2025)
+#   LAB_OS=2025               Windows Server edition to auto-download (2025, 2022, 2019, 2016; default 2025)
+#   LAB_ISO=/path/to/win.iso  QEMU mode: local Windows ISO (if omitted, auto-downloads Windows Server LAB_OS Evaluation ISO)
+#   LAB_ISO_URL=https://...   QEMU mode: override automatic ISO download URL
+#   LAB_PASS='LabPass123!'    Unattended install / WinRM Administrator password (no |, &, or \; default LabPass123!)
 #   LAB_RAM=4G                RAM allocated to the VM (default 4G)
 #   LAB_CPUS=4                CPU cores allocated to the VM (default: 4 in QEMU, 1 in Docker)
 #   LAB_DISK=60G              Virtual disk size for fresh QEMU/Docker images (default 60G per lab/LAB.md)
@@ -25,8 +28,6 @@
 #   LAB_RESTRICT=off          QEMU user-net restrict=on|off (auto 'on' during unattended ISO install, 'off' at runtime for 10.0.2.2)
 #   LAB_DISPLAY=cocoa         QEMU display: cocoa (native window, default), vnc (headless), or none
 #   LAB_WAIT_SECONDS=600      Max seconds to wait for IIS HTTP 200 / WinRM 405 (0 = return immediately)
-#   LAB_ISO=/path/to/win.iso  QEMU mode: Windows ISO for first installation (Server 2025 x64 or Win11 ARM64)
-#   LAB_PASS='...'            Unattended install / WinRM Administrator password (no |, &, or \)
 #   LAB_IMAGE_INDEX=2         Unattended ISO image index (2 = Server 2025 Standard Desktop, 3 = Datacenter Core)
 #   LAB_COMPUTERNAME=WS2025LAB Computer name for Autounattend.xml
 #   LAB_ARCH=arm64|x86_64     QEMU mode: guest arch (auto-detected from existing disk or host uname -m)
@@ -203,6 +204,42 @@ build_oem_disk() {
     echo "$img"
 }
 
+iso_download_url() {
+    if [ -n "${LAB_ISO_URL:-}" ]; then
+        echo "$LAB_ISO_URL"
+        return 0
+    fi
+    case "$OS" in
+        2025) echo "https://go.microsoft.com/fwlink/?linkid=2293312" ;;
+        2022) echo "https://go.microsoft.com/fwlink/?linkid=2195280" ;;
+        2019) echo "https://go.microsoft.com/fwlink/?linkid=2195167" ;;
+        2016) echo "https://go.microsoft.com/fwlink/?linkid=2195174" ;;
+        *) die "unsupported LAB_OS='$OS' for automatic ISO download (expected: 2025, 2022, 2019, 2016, or set LAB_ISO / LAB_ISO_URL)" ;;
+    esac
+}
+
+ensure_windows_iso() {
+    local iso_dir="$STORAGE/iso"
+    local iso_path="$iso_dir/win${OS}-eval.iso"
+    local iso_part="${iso_path}.part"
+    if [ -s "$iso_path" ]; then
+        echo "lab/macos: using cached Windows Server ${OS} ISO -> $iso_path" >&2
+        echo "$iso_path"
+        return 0
+    fi
+    command -v curl >/dev/null 2>&1 || die "curl not found (needed to download Windows Server ${OS} ISO)"
+    mkdir -p "$iso_dir"
+    local url
+    url="$(iso_download_url)"
+    echo "lab/macos: downloading Windows Server ${OS} Evaluation ISO from Microsoft..." >&2
+    echo "lab/macos: URL  -> $url" >&2
+    echo "lab/macos: dest -> $iso_path" >&2
+    curl -fL --retry 3 --retry-delay 5 -C - --progress-bar -o "$iso_part" "$url" \
+        || die "failed to download Windows Server ${OS} ISO from $url (re-run to resume, or set LAB_ISO=/path/to/file.iso)"
+    mv "$iso_part" "$iso_path"
+    echo "$iso_path"
+}
+
 build_unattend_iso() {
     local pass="$1"
     [ -f "$AUTOUNATTEND_TPL" ] || die "Autounattend.xml template not found at $AUTOUNATTEND_TPL"
@@ -307,7 +344,7 @@ cmd_qemu_up() {
     cpus="${LAB_CPUS:-$default_cpus}"
 
     # Decide which disk image and guest architecture to launch.
-    local unattend_iso="" bios_mode=0
+    local unattend_iso="" bios_mode=0 server_disk="$STORAGE/server${OS}.qcow2"
     if [ -n "${LAB_DISK_IMAGE:-}" ]; then
         disk="$LAB_DISK_IMAGE"
         [ -f "$disk" ] || die "LAB_DISK_IMAGE not found: $disk"
@@ -317,6 +354,11 @@ cmd_qemu_up() {
         else
             disk_mode="qcow2"
         fi
+    elif [ -z "$iso" ] && [ -f "$server_disk" ]; then
+        disk="$server_disk"
+        guest_arch="x86_64"
+        disk_mode="bios-unattend"
+        bios_mode=1
     elif [ -z "$iso" ] && [ -f "$STORAGE/server2025.qcow2" ]; then
         disk="$STORAGE/server2025.qcow2"
         guest_arch="x86_64"
@@ -327,9 +369,16 @@ cmd_qemu_up() {
         guest_arch="x86_64"
         disk_mode="raw-virtio"
     else
+        if [ -z "$iso" ] && { [ -z "${LAB_ARCH:-}" ] || [ "${LAB_ARCH:-}" = "x86_64" ] || [ "${LAB_ARCH:-}" = "amd64" ]; }; then
+            iso="$(ensure_windows_iso)"
+            if [ -z "${LAB_PASS:-}" ]; then
+                LAB_PASS="LabPass123!"
+                echo "lab/macos: LAB_PASS not set; using default '$LAB_PASS' for unattended install (override with LAB_PASS=...)"
+            fi
+        fi
         if [ -n "$iso" ] && [ -n "${LAB_PASS:-}" ] && { [ -z "${LAB_ARCH:-}" ] || [ "${LAB_ARCH:-}" = "x86_64" ] || [ "${LAB_ARCH:-}" = "amd64" ]; }; then
             guest_arch="x86_64"
-            disk="$STORAGE/server2025.qcow2"
+            disk="$server_disk"
             disk_mode="bios-unattend"
             bios_mode=1
         else
@@ -339,13 +388,7 @@ cmd_qemu_up() {
         fi
         if [ ! -f "$disk" ]; then
             if [ -z "$iso" ]; then
-                die "no VM disk found in $STORAGE. Either:
-  1) Unattended Windows Server 2025 install (per lab/LAB.md):
-       LAB_ISO=/path/to/SERVER_EVAL_x64FRE_en-us.iso LAB_PASS='LabPass123!' $0 up
-  2) Pass a Windows 11 ARM64 ISO for native Apple HVF speed:
-       LAB_ISO=/path/to/Win11_ARM64.iso $0 up
-  3) Or bootstrap Windows Server automatically via Docker:
-       LAB_BACKEND=docker $0 up"
+                die "no VM disk found in $STORAGE for arch '$guest_arch'. Pass LAB_ISO=/path/to/Win11_ARM64.iso $0 qemu (or omit LAB_ARCH to auto-download Windows Server ${OS} x64)."
             fi
             [ -f "$iso" ] || die "ISO not found: $iso"
             command -v qemu-img >/dev/null 2>&1 || die "qemu-img not found (install with: brew install qemu)"
@@ -764,7 +807,7 @@ cmd_test() {
 
 cmd_provision() {
     need_macos
-    [ -n "${LAB_PASS:-}" ] || die "set LAB_PASS='<administrator password>' to provision over WinRM"
+    local pass="${LAB_PASS:-LabPass123!}"
     local qwinrm python="${PYTHON:-python3}"
     qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
     local winrm_url="http://127.0.0.1:${qwinrm}/wsman"
@@ -773,15 +816,15 @@ cmd_provision() {
     [ "$code" = "405" ] || die "WinRM not ready at $winrm_url (HTTP '$code', expected 405)"
 
     echo "lab/macos: running iis.ps1 over WinRM ($winrm_url)..."
-    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$LAB_PASS" "$LAB_SCRIPTS_DIR/iis.ps1"
+    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$pass" "$LAB_SCRIPTS_DIR/iis.ps1"
 
     echo "lab/macos: running finish.ps1 over WinRM (removing AutoAdminLogon and unattend copies)..."
-    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$LAB_PASS" "$LAB_SCRIPTS_DIR/finish.ps1"
+    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$pass" "$LAB_SCRIPTS_DIR/finish.ps1"
 
     # Remove host-side plain-text unattend files after provisioning (per lab/LAB.md).
     rm -rf "$STORAGE/unattend" "$STORAGE/unattend.iso"
 
-    cmd_check
+    LAB_PASS="$pass" cmd_check
 }
 
 cmd_check() {

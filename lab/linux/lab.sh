@@ -13,7 +13,7 @@
 #
 # Environment variables:
 #   LAB_BACKEND=auto          auto (default), qemu, or docker
-#   LAB_OS=2025               Docker mode: Windows Server edition (2025, 2022, 2019, 2016; default 2025)
+#   LAB_OS=2025               Windows Server edition to auto-download (2025, 2022, 2019, 2016; default 2025)
 #   LAB_RAM=4G                RAM allocated to the VM (default 4G)
 #   LAB_CPUS=4                CPU cores allocated to the VM (default 4)
 #   LAB_DISK=60G              Virtual disk size (default 60G per lab/LAB.md)
@@ -23,8 +23,9 @@
 #   LAB_VNC_PORT=8006         Docker Web VNC viewer port on 127.0.0.1
 #   LAB_RDP_PORT=3389         RDP port on 127.0.0.1
 #   LAB_RESTRICT=off          QEMU user-net restrict=on|off (auto 'on' during install, 'off' at runtime for 10.0.2.2)
-#   LAB_ISO=/path/to/win.iso  QEMU/KVM mode: Windows Server Evaluation ISO
-#   LAB_PASS='...'            Unattended install / WinRM Administrator password (no |, &, or \)
+#   LAB_ISO=/path/to/win.iso  QEMU/KVM mode: local Windows ISO (if omitted, auto-downloads Windows Server LAB_OS Evaluation ISO)
+#   LAB_ISO_URL=https://...   QEMU/KVM mode: override automatic ISO download URL
+#   LAB_PASS='LabPass123!'    Unattended install / WinRM Administrator password (no |, &, or \; default LabPass123!)
 #   LAB_IMAGE_INDEX=2         Unattended ISO image index (2 = Server 2025 Standard Desktop, 3 = Datacenter Core)
 #   LAB_COMPUTERNAME=WS2025LAB Computer name for Autounattend.xml
 #   LAB_WAIT_SECONDS=1800     Max wait time for install/boot (default 1800s)
@@ -41,7 +42,8 @@ SHARED="$HERE/shared"
 STORAGE="$HERE/storage"
 CANDIDATES="$HERE/winsxs-lab.txt"
 
-QEMU_DISK="$STORAGE/server2025.qcow2"
+OS="${LAB_OS:-2025}"
+QEMU_DISK="$STORAGE/server${OS}.qcow2"
 QEMU_PID_FILE="$STORAGE/qemu.pid"
 QEMU_ENV_FILE="$STORAGE/qemu.env"
 QEMU_LOG_FILE="$STORAGE/qemu.log"
@@ -50,7 +52,6 @@ AUTOUNATTEND_TPL="$REPO_ROOT/lab/Autounattend.xml"
 LAB_SCRIPTS_DIR="$REPO_ROOT/lab/scripts"
 
 BACKEND="${LAB_BACKEND:-auto}"
-OS="${LAB_OS:-2025}"
 RAM="${LAB_RAM:-4G}"
 CPUS="${LAB_CPUS:-4}"
 DISK="${LAB_DISK:-60G}"
@@ -143,6 +144,42 @@ make_iso() {
     fi
 }
 
+iso_download_url() {
+    if [ -n "${LAB_ISO_URL:-}" ]; then
+        echo "$LAB_ISO_URL"
+        return 0
+    fi
+    case "$OS" in
+        2025) echo "https://go.microsoft.com/fwlink/?linkid=2293312" ;;
+        2022) echo "https://go.microsoft.com/fwlink/?linkid=2195280" ;;
+        2019) echo "https://go.microsoft.com/fwlink/?linkid=2195167" ;;
+        2016) echo "https://go.microsoft.com/fwlink/?linkid=2195174" ;;
+        *) die "unsupported LAB_OS='$OS' for automatic ISO download (expected: 2025, 2022, 2019, 2016, or set LAB_ISO / LAB_ISO_URL)" ;;
+    esac
+}
+
+ensure_windows_iso() {
+    local iso_dir="$STORAGE/iso"
+    local iso_path="$iso_dir/win${OS}-eval.iso"
+    local iso_part="${iso_path}.part"
+    if [ -s "$iso_path" ]; then
+        echo "lab/linux: using cached Windows Server ${OS} ISO -> $iso_path" >&2
+        echo "$iso_path"
+        return 0
+    fi
+    command -v curl >/dev/null 2>&1 || die "curl not found (needed to download Windows Server ${OS} ISO)"
+    mkdir -p "$iso_dir"
+    local url
+    url="$(iso_download_url)"
+    echo "lab/linux: downloading Windows Server ${OS} Evaluation ISO from Microsoft..." >&2
+    echo "lab/linux: URL  -> $url" >&2
+    echo "lab/linux: dest -> $iso_path" >&2
+    curl -fL --retry 3 --retry-delay 5 -C - --progress-bar -o "$iso_part" "$url" \
+        || die "failed to download Windows Server ${OS} ISO from $url (re-run to resume, or set LAB_ISO=/path/to/file.iso)"
+    mv "$iso_part" "$iso_path"
+    echo "$iso_path"
+}
+
 build_unattend_iso() {
     local pass="$1"
     [ -f "$AUTOUNATTEND_TPL" ] || die "Autounattend.xml template not found at $AUTOUNATTEND_TPL"
@@ -180,9 +217,14 @@ cmd_qemu_up() {
 
     local unattend_iso="" install_mode=0
     if [ ! -f "$QEMU_DISK" ]; then
-        [ -n "$iso" ] || die "no $QEMU_DISK found; pass LAB_ISO=/path/to/SERVER_EVAL_x64FRE_en-us.iso LAB_PASS='<pass>' $0 qemu"
+        if [ -z "$iso" ]; then
+            iso="$(ensure_windows_iso)"
+        fi
         [ -f "$iso" ] || die "ISO not found: $iso"
-        [ -n "${LAB_PASS:-}" ] || die "LAB_PASS is required for first-time unattended install (per lab/LAB.md)"
+        if [ -z "${LAB_PASS:-}" ]; then
+            LAB_PASS="LabPass123!"
+            echo "lab/linux: LAB_PASS not set; using default '$LAB_PASS' for unattended install (override with LAB_PASS=...)"
+        fi
         command -v qemu-img >/dev/null 2>&1 || die "qemu-img not found"
         qemu-img create -f qcow2 "$QEMU_DISK" "$DISK"
         unattend_iso="$(build_unattend_iso "$LAB_PASS")"
@@ -342,7 +384,7 @@ cmd_up() {
 }
 
 cmd_provision() {
-    [ -n "${LAB_PASS:-}" ] || die "set LAB_PASS='<administrator password>' to provision over WinRM"
+    local pass="${LAB_PASS:-LabPass123!}"
     local qwinrm python="${PYTHON:-python3}"
     qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
     local winrm_url="http://127.0.0.1:${qwinrm}/wsman"
@@ -351,13 +393,13 @@ cmd_provision() {
     [ "$code" = "405" ] || die "WinRM not ready at $winrm_url (HTTP '$code', expected 405)"
 
     echo "lab/linux: running iis.ps1 over WinRM ($winrm_url)..."
-    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$LAB_PASS" "$LAB_SCRIPTS_DIR/iis.ps1"
+    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$pass" "$LAB_SCRIPTS_DIR/iis.ps1"
 
     echo "lab/linux: running finish.ps1 over WinRM..."
-    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$LAB_PASS" "$LAB_SCRIPTS_DIR/finish.ps1"
+    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$pass" "$LAB_SCRIPTS_DIR/finish.ps1"
 
     rm -rf "$STORAGE/unattend" "$STORAGE/unattend.iso"
-    cmd_check
+    LAB_PASS="$pass" cmd_check
 }
 
 cmd_check() {
