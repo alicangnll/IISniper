@@ -11,7 +11,7 @@ services:
       RAM_SIZE: "${LAB_RAM:-4G}"
       CPU_CORES: "${LAB_CPUS:-2}"
       DISK_SIZE: "${LAB_DISK:-40G}"
-      DISK_FMT: "qcow2"
+      DISK_FMT: "raw"
       ALLOCATE: "N"
       KVM: "${LAB_KVM:-Y}"
       USER_PORTS: "80"
