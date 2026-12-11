@@ -13,6 +13,7 @@
   <a href="#usage">Usage</a> •
   <a href="#how-it-works">How It Works</a> •
   <a href="#detection">Detection</a> •
+  <a href="#lab">Lab</a> •
   <a href="#disclaimer">Disclaimer</a>
 </p>
 
@@ -246,24 +247,111 @@ Use `--scan` to test all paths. With `--scan` or `--bypass`, the tool also tries
 
 ## Lab
 
-`lab/lab.sh` builds an unpatched IIS in a Windows container and runs IISniper against it. It needs a
-Docker engine in Windows-container mode (Docker Desktop for Windows after "Switch to Windows
-containers", or Docker Engine on Windows Server); it cannot run on macOS or Linux.
+The `lab/` directory provides isolated, reproducible test environments running an unpatched IIS + ASP.NET 4.x stack (pre-December 2026 `.NET Framework` builds) on **macOS**, **Linux**, and **Windows**. See [lab/LAB.md](lab/LAB.md) for the full lab specification and verification criteria.
+
+All setups automatically verify `System.Web.dll` patch status, check IIS/ASP.NET 4.x readiness (`HTTP 200`, no `web.config` override), and write discovered WinSxS `aspnet_webadmin` directories to `winsxs-lab.txt`.
+
+<p align="center">
+  <img src="lab/lab-demo.jpg" alt="IISniper Lab Demo Output" width="100%">
+</p>
+
+### macOS (`lab/macos/`)
+
+Uses native Homebrew **QEMU** by default (`LAB_BACKEND=qemu`) with unattended installation via [lab/Autounattend.xml](lab/Autounattend.xml) and WinRM provisioning. If no local disk or `LAB_ISO` is supplied, `./lab.sh qemu` automatically downloads the official Windows Server Evaluation ISO (resumable, cached under `storage/iso/`).
 
 ```bash
-lab/lab.sh up      # build the image, start the container on 127.0.0.1:8080
-lab/lab.sh test    # IISniper against the lab: check, then run whoami
-lab/lab.sh down
+# Requirements
+brew install qemu
+pip install pywinrm
+
+# 1. Download ISO (or pass LAB_ISO=/path/to/server.iso), create disk, and start unattended install
+cd lab/macos
+./lab.sh qemu
+
+# 2. Once WinRM responds on 127.0.0.1:15997/wsman (HTTP 405), install IIS + ASP.NET 4.x and verify
+./lab.sh provision
+
+# 3. Restart without install media and with restrict=off (enables QEMU gateway 10.0.2.2)
+./lab.sh down && ./lab.sh qemu
+
+# Status, verification, logs, and teardown
+./lab.sh status
+./lab.sh check
+./lab.sh logs
+./lab.sh down          # add --purge to remove VM disk and metadata
 ```
 
-The image starts from `mcr.microsoft.com/windows/servercore/iis:20261110-windowsservercore-ltsc2019`, a
-build that predates the December 2026 .NET Framework fixes, and enables ASP.NET 4.x on the stock
-default site. `up` reads the `System.Web.dll` version inside the container, stops if the image already
-carries the fix, and writes the WinSxS `aspnet_webadmin` directory names it finds to
-`lab/winsxs-lab.txt`, which `test` passes with `--winsxs-file`. `LAB_OS=ltsc2022` selects the Windows
-Server 2022 base image; see the header of `lab/lab.sh` for the other settings.
+Alternative macOS backends:
+- **Docker (`dockurr/windows`, `KVM=N`):** `./lab/macos/lab.sh docker-up`
+- **VMware Fusion / UTM / Parallels:** Install a pre-December 2026 Windows VM and run [lab/macos/oem/setup.ps1](lab/macos/oem/setup.ps1) in an elevated PowerShell prompt.
 
-The lab is unpatched RCE, so its port is published on 127.0.0.1 only.
+See [lab/macos/README.md](lab/macos/README.md) for details.
+
+### Linux (`lab/linux/`)
+
+Supports native **QEMU/KVM** unattended installation (matching [lab/LAB.md](lab/LAB.md)) or **Docker** (`dockurr/windows` with KVM).
+
+```bash
+# Requirements (QEMU/KVM)
+sudo apt install qemu-kvm genisoimage
+pip install pywinrm
+
+# 1. Start unattended install (auto-downloads Windows Server Evaluation ISO if LAB_ISO is omitted)
+cd lab/linux
+./lab.sh qemu
+
+# 2. Provision IIS + ASP.NET 4.x over WinRM and verify
+./lab.sh provision
+
+# 3. Restart without install media and with restrict=off
+./lab.sh down && ./lab.sh qemu
+```
+
+Or run via Docker + KVM:
+
+```bash
+./lab/linux/lab.sh docker-up
+./lab/linux/lab.sh status
+./lab/linux/lab.sh down      # add --purge to remove VM disk
+```
+
+See [lab/linux/README.md](lab/linux/README.md) for details.
+
+### Windows (`lab/windows/` and `lab/lab.sh`)
+
+Runs **native Windows Containers** (`mcr.microsoft.com/windows/servercore/iis:20261110-windowsservercore-ltsc2019` by default) with `IIS-ASPNET45` enabled. Requires Docker Desktop for Windows switched to **Windows containers** mode or Docker Engine on Windows Server.
+
+```powershell
+# PowerShell (recommended)
+.\lab\windows\lab.ps1 up
+.\lab\windows\lab.ps1 status
+.\lab\windows\lab.ps1 logs
+.\lab\windows\lab.ps1 down       # add -Purge to remove the built image
+```
+
+```bash
+# Git Bash / MSYS2
+./lab/windows/lab.sh up          # or ./lab/lab.sh up
+./lab/windows/lab.sh status
+./lab/windows/lab.sh down --purge
+```
+
+See [lab/windows/README.md](lab/windows/README.md) for details.
+
+### Common Lab Environment Variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `LAB_OS` | `2025` (VM) / `ltsc2019` (Windows container) | Windows Server edition (`2025`, `2022`, `2019`, `2016` or `ltsc2019`, `ltsc2022`, `ltsc2025`) |
+| `LAB_ISO` | *(auto-download)* | Path to a local Windows Server Evaluation ISO for QEMU mode |
+| `LAB_PASS` | `LabPass123!` | Administrator password for unattended install and WinRM provisioning |
+| `LAB_PORT` | `8080` (`18287` Linux QEMU) | Host HTTP port mapped to IIS port 80 (auto-picks next free port if busy on macOS/Windows) |
+| `LAB_WINRM_PORT` | `15997` | Host WinRM port mapped to guest TCP 5985 (QEMU mode) |
+| `LAB_BIND` | `127.0.0.1` | Host interface to bind HTTP on |
+| `LAB_RAM` / `LAB_CPUS` / `LAB_DISK` | `4G` / `4` / `60G` | VM resource sizing (QEMU / Docker VM) |
+| `LAB_DISPLAY` | `cocoa` (macOS) | QEMU display mode: `cocoa`, `vnc`, or `none` |
+
+> **Security notice:** The lab runs an intentionally unpatched IIS instance. All ports bind to `127.0.0.1` by default — keep it isolated to local or controlled test networks only.
 
 ---
 
@@ -302,8 +390,15 @@ IISniper/
 ├── winsxs.txt           # WinSxS directory candidates
 ├── install.sh           # Copies the tool to /opt/iisniper and links it into PREFIX/bin
 ├── lab/
+│   ├── LAB.md           # Full lab specification & verification checklist
+│   ├── lab-demo.jpg     # Lab verification screenshot
+│   ├── Autounattend.xml # Unattended Windows Server installation template
 │   ├── Dockerfile       # Unpatched IIS target for Windows containers
-│   └── lab.sh           # Build, test and remove the lab
+│   ├── lab.sh           # Legacy Windows container lab runner
+│   ├── scripts/         # WinRM provisioning & verification scripts (iis.ps1, finish.ps1, check.ps1, winrm_exec.py)
+│   ├── macos/           # macOS lab (Homebrew QEMU / Docker / OEM setup)
+│   ├── linux/           # Linux lab (QEMU/KVM / Docker)
+│   └── windows/         # Windows lab (Native Windows Containers, PowerShell & Compose)
 ├── README.md            # This file
 ├── banner.jpg           # Repository banner
 ├── logo.jpg             # Project logo
