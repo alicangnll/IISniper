@@ -1,0 +1,30 @@
+# NemesIIS (CVE-2026-142748) lab target for macOS hosts (Docker mode).
+# macOS Docker engines (Docker Desktop, OrbStack, Colima) run a Linux VM without /dev/kvm,
+# so dockurr/windows runs with KVM=N (QEMU TCG software emulation).
+# For native HVF hardware acceleration on macOS, see lab/macos/README.md (QEMU / UTM / VMware Fusion).
+services:
+  iisniper-lab:
+    image: dockurr/windows
+    platform: linux/amd64
+    container_name: iisniper-lab-macos
+    environment:
+      VERSION: "${LAB_OS:-2019}"
+      RAM_SIZE: "${LAB_RAM:-4G}"
+      CPU_CORES: "${LAB_CPUS:-2}"
+      DISK_SIZE: "${LAB_DISK:-40G}"
+      DISK_FMT: "qcow2"
+      ALLOCATE: "N"
+      KVM: "N"
+      USER_PORTS: "80"
+    cap_add:
+      - NET_ADMIN
+    ports:
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT:-8080}:80"
+      - "127.0.0.1:${LAB_VNC_PORT:-8006}:8006"
+      - "127.0.0.1:${LAB_RDP_PORT:-3389}:3389/tcp"
+      - "127.0.0.1:${LAB_RDP_PORT:-3389}:3389/udp"
+    volumes:
+      - ./storage:/storage
+      - ./oem:/oem:ro
+      - ./shared:/data
+    stop_grace_period: 2m
