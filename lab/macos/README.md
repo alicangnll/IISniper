@@ -1,45 +1,49 @@
 # CVE-2026-142748 (NemesIIS) Lab — macOS
 
-CVE-2026-142748 yalnızca Microsoft IIS + .NET Framework (Windows çekirdeği) üzerinde tetiklenebilir. macOS Docker Desktop `/dev/kvm` sunmadığı ve Apple Silicon'da çift katmanlı emülasyon (`QEMU TCG` + `Rosetta 2`) yaptığı için **`lab/macos/lab.sh up` artık varsayılan olarak yerel Homebrew QEMU (`LAB_BACKEND=qemu`) kullanır.**
+[LAB.md](../LAB.md) gereksinimlerine uyumlu macOS lab kurulumudur (Windows Server 2025 / 2022 / 2019 / 2016 Evaluation, 60 GB disk, 4 GB RAM, IIS + ASP.NET 4.x, `C:\inetpub\wwwroot\web.config` yok, Windows Update kapalı, QEMU user-net `10.0.2.2` geri dönüş ağı destekli).
 
 ---
 
-## Seçenek 1: Yerel Homebrew QEMU Modu (Varsayılan — Önerilen)
+## Seçenek 1: Yerel Homebrew QEMU — Katılımsız Kurulum (`lab/LAB.md` Bölüm 2 & 3)
 
-Docker ve Rosetta 2 katmanlarını tamamen kaldırarak yerel Apple Silicon / Intel QEMU ikilisiyle çalışır:
-- **Apple Silicon + Windows 11 ARM64 ISO** veya **Intel Mac + Windows Server x64 ISO**: Apple **Hypervisor.framework (`-accel hvf -cpu host`)** ile donanım hızlandırmalı (native hız).
-- **Mevcut `storage/data.img` (Windows Server 2019 x64)**: Docker konteyneri olmadan doğrudan yerel `arm64` QEMU ile UEFI (OVMF) + VirtIO SCSI + VirtIO Net üzerinden çok çekirdekli olarak açılır.
+`lab/Autounattend.xml` ile Windows Server 2025 (veya 2022/2019/2016) Evaluation ISO'sundan doğrudan BIOS/MBR + IDE + `e1000` düzeninde kurulum yapar. Kurulum sırasında `restrict=on` ile interneti keser, kurulum sonrası normal açılışta `restrict=off` ile QEMU gateway (`10.0.2.2`) erişimine izin verir.
 
 ```bash
-# 1. Homebrew QEMU kurulumu (tek seferlik)
+# 1. Gereksinimler
 brew install qemu
+pip install pywinrm
 
-# 2a. Mevcut storage/data.img varsa (veya daha önce oluşturulduysa) doğrudan başlat:
+# 2. Katılımsız kurulum (ISO: Windows Server 2025 Evaluation x64)
+#    LAB_IMAGE_INDEX=2 (Standard Desktop Experience) veya 3 (Datacenter Core)
+LAB_ISO=~/Downloads/26100.32230.260111-0550.lt_release_svc_refresh_SERVER_EVAL_x64FRE_en-us.iso \
+LAB_PASS='LabPass123!' \
 ./lab/macos/lab.sh up
 
-# 2b. Apple Silicon'da en hızlı HVF kurulumu için Windows 11 ARM64 ISO ile başlat:
-LAB_ISO=~/Downloads/Win11_ARM64.iso ./lab/macos/lab.sh up
+# 3. WinRM HTTP 405 verdiğinde IIS + ASP.NET 4.x kurulumu, finish.ps1 ve Bölüm 4 doğrulaması
+LAB_PASS='LabPass123!' ./lab/macos/lab.sh provision
 
-# 2c. Intel Mac'te HVF ile Windows Server 2019/2022 x64 ISO ile başlat:
-LAB_ARCH=x86_64 LAB_ISO=~/Downloads/SERVER_EVAL_x64FRE_en-us.iso ./lab/macos/lab.sh up
+# 4. Makineyi kapatıp CD'siz ve restrict=off (10.0.2.2 erişimli) olarak yeniden başlat
+./lab/macos/lab.sh down
+./lab/macos/lab.sh up
 
-# Durum, log ve durdurma:
+# 5. Durum ve Bölüm 4 kontrolü
 ./lab/macos/lab.sh status
-./lab/macos/lab.sh logs
-./lab/macos/lab.sh down        # --purge ile VM diski de silinir
+LAB_PASS='LabPass123!' ./lab/macos/lab.sh check
 ```
 
-### QEMU Ortam Değişkenleri
-- `LAB_DISPLAY=cocoa` (varsayılan, yerel macOS penceresi) | `vnc` (arka planda VNC, `127.0.0.1:5900`) | `none`
-- `LAB_CPUS=4`, `LAB_RAM=4G`, `LAB_PORT=8080` (doluysa otomatik sonraki boş portu seçer), `LAB_RDP_PORT=3389`
-- `LAB_WAIT_SECONDS=600` (`0` verirseniz VM'i arka planda başlatıp hemen döner)
+> **Apple Silicon hız notu:** x86_64 Windows Server ISO'su Apple Silicon üzerinde TCG ile çalışır. Apple HVF donanım hızlandırması için Windows 11 ARM64 ISO ile `LAB_ISO=~/Downloads/Win11_ARM64.iso ./lab/macos/lab.sh up` kullanabilir ve açıldıktan sonra `LABOEM` sürücüsündeki `setup.ps1` dosyasını Yönetici PowerShell ile çalıştırabilirsiniz.
 
-Windows açıldıktan sonra `setup.ps1` otomatik çalışmazsa VM içindeki `LABOEM` sürücüsünden Yönetici PowerShell ile `setup.ps1` dosyasını çalıştırın; IIS + `IIS-ASPNET45` kurulup `C:\lab-meta\winsxs-lab.txt` üretilir.
+### QEMU Ortam Değişkenleri
+- `LAB_DISPLAY=cocoa` (varsayılan) | `vnc` (`127.0.0.1:5900`) | `none`
+- `LAB_CPUS=4`, `LAB_RAM=4G`, `LAB_DISK=60G`
+- `LAB_PORT=8080`, `LAB_WINRM_PORT=15997`, `LAB_RDP_PORT=3389` (doluysa otomatik sonraki boş portu seçer)
+- `LAB_RESTRICT=off` (kurulumda otomatik `on`, normal açılışta otomatik `off` — QEMU gateway `10.0.2.2` erişimi için)
+- `LAB_WAIT_SECONDS=600` (`0` verirseniz arka planda başlatıp hemen döner)
 
 ---
 
 ## Seçenek 2: Otomatik Docker Modu (`dockurr/windows`, `KVM=N`)
-Elinde Windows ISO bulunmayanlar için Windows Server 2019 Evaluation ISO'sunu otomatik indirip katılımsız kurulum yapar (ilk kurulumdan sonra `./lab/macos/lab.sh down` yapıp aynı `storage/data.img` diskini `./lab/macos/lab.sh up` ile doğrudan native QEMU üzerinden çalıştırabilirsiniz):
+Elinde Windows ISO bulunmayanlar için Windows Server 2025 (veya `LAB_OS=2019` / `2022`) Evaluation ISO'sunu otomatik indirip kurar:
 
 ```bash
 LAB_BACKEND=docker ./lab/macos/lab.sh up
@@ -49,10 +53,10 @@ LAB_BACKEND=docker ./lab/macos/lab.sh up
 
 ---
 
-## Seçenek 3: UTM / VMware Fusion / Parallels
-1. Aralık 2026 yaması öncesi bir Windows Server 2019/2022 veya Windows 11 (ARM64/x64) VM kurun.
+## Seçenek 3: VMware Fusion / UTM / Parallels
+1. Aralık 2026 yaması öncesi bir Windows Server 2025/2022/2019 veya Windows 11 VM kurun (internet bağlantısı kapalı).
 2. `lab/macos/oem/setup.ps1` dosyasını VM içinde Yönetici PowerShell ile çalıştırın.
 3. Oluşan `C:\lab-meta\winsxs-lab.txt` dosyasını `lab/macos/winsxs-lab.txt` konumuna kopyalayın.
 
 ## Güvenlik Uyarısı
-`LAB_BIND` varsayılan olarak `127.0.0.1` değerindedir. Bu makine yamasız RCE barındırdığı için yalnızca kontrol ettiğiniz bir test ağında farklı bir arayüze bağlayın.
+`LAB_BIND` varsayılan olarak `127.0.0.1` değerindedir. Bu makine yamasızdır; yalnızca izole test ağınızda çalıştırın.

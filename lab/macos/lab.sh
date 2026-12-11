@@ -3,7 +3,9 @@
 #
 #   lab/macos/lab.sh up         Start lab VM (default: native Homebrew QEMU; set LAB_BACKEND=docker for Docker)
 #   lab/macos/lab.sh qemu       Start lab VM via native Homebrew QEMU (alias for LAB_BACKEND=qemu up)
-#   lab/macos/lab.sh docker-up  Start lab VM via Docker (dockurr/windows, KVM=N; auto-downloads Server 2019)
+#   lab/macos/lab.sh docker-up  Start lab VM via Docker (dockurr/windows, KVM=N; auto-downloads Server 2025)
+#   lab/macos/lab.sh provision  Provision IIS/ASP.NET 4.x and clean up autologon over WinRM (requires LAB_PASS)
+#   lab/macos/lab.sh check      Verify lab state against lab/LAB.md section 4 (System.Web.dll, WinSxS, web.config, HTTP 200)
 #   lab/macos/lab.sh test       Run iisniper against the running lab (QEMU, Docker, or UTM/VMware)
 #   lab/macos/lab.sh status     Show QEMU/Docker VM status, ports, and metadata
 #   lab/macos/lab.sh logs       Tail QEMU or Docker VM logs
@@ -11,22 +13,27 @@
 #
 # Environment variables:
 #   LAB_BACKEND=qemu          Backend for `up`: qemu (default, native macOS) or docker (dockurr/windows)
-#   LAB_OS=2019               Docker mode: Windows Server edition (2019, 2022, 2016; default 2019)
+#   LAB_OS=2025               Docker mode: Windows Server edition (2025, 2022, 2019, 2016; default 2025)
 #   LAB_RAM=4G                RAM allocated to the VM (default 4G)
 #   LAB_CPUS=4                CPU cores allocated to the VM (default: 4 in QEMU, 1 in Docker)
-#   LAB_DISK=40G              Virtual disk size for fresh QEMU images (default 40G)
+#   LAB_DISK=60G              Virtual disk size for fresh QEMU/Docker images (default 60G per lab/LAB.md)
 #   LAB_PORT=8080             Host HTTP port mapped to IIS port 80 (auto-picks next free port if busy)
 #   LAB_BIND=127.0.0.1        Host interface to bind HTTP port on (unpatched RCE: keep local!)
+#   LAB_WINRM_PORT=15997      Host WinRM port mapped to guest TCP 5985 in QEMU mode
 #   LAB_RDP_PORT=3389         Host RDP port on 127.0.0.1 (auto-picks next free port if busy)
 #   LAB_VNC_PORT=5900         Host VNC port on 127.0.0.1 (QEMU default: 5900; Docker Web VNC default: 8006)
+#   LAB_RESTRICT=off          QEMU user-net restrict=on|off (auto 'on' during unattended ISO install, 'off' at runtime for 10.0.2.2)
 #   LAB_DISPLAY=cocoa         QEMU display: cocoa (native window, default), vnc (headless), or none
-#   LAB_WAIT_SECONDS=600      Max seconds to wait for IIS HTTP 200 (0 = return immediately after launch)
-#   LAB_ISO=/path/to/win.iso  QEMU mode: Windows ISO for first installation (Windows 11 ARM64 or Server x64)
+#   LAB_WAIT_SECONDS=600      Max seconds to wait for IIS HTTP 200 / WinRM 405 (0 = return immediately)
+#   LAB_ISO=/path/to/win.iso  QEMU mode: Windows ISO for first installation (Server 2025 x64 or Win11 ARM64)
+#   LAB_PASS='...'            Unattended install / WinRM Administrator password (no |, &, or \)
+#   LAB_IMAGE_INDEX=2         Unattended ISO image index (2 = Server 2025 Standard Desktop, 3 = Datacenter Core)
+#   LAB_COMPUTERNAME=WS2025LAB Computer name for Autounattend.xml
 #   LAB_ARCH=arm64|x86_64     QEMU mode: guest arch (auto-detected from existing disk or host uname -m)
 #   LAB_DISK_IMAGE=/path/img  QEMU mode: explicit disk image path (overrides auto-detection)
 #   LAB_HOST=host:port        Target for `test` (default: BIND:PORT or 127.0.0.1:PORT)
 #   LAB_CMD="whoami"          Command that `test` runs after a successful check (default whoami)
-#   PYTHON=python3            Python interpreter used by `test`
+#   PYTHON=python3            Python interpreter used by `provision` / `check` / `test`
 
 set -euo pipefail
 
@@ -40,16 +47,22 @@ CANDIDATES="$HERE/winsxs-lab.txt"
 QEMU_PID_FILE="$STORAGE/qemu.pid"
 QEMU_ENV_FILE="$STORAGE/qemu.env"
 QEMU_LOG_FILE="$STORAGE/qemu.log"
+QEMU_BIOS_MARKER="$STORAGE/qemu.bios"
 QEMU_MON_SOCK="/tmp/iisniper-lab-macos-mon.sock"
+AUTOUNATTEND_TPL="$REPO_ROOT/lab/Autounattend.xml"
+LAB_SCRIPTS_DIR="$REPO_ROOT/lab/scripts"
 
 BACKEND="${LAB_BACKEND:-qemu}"
-OS="${LAB_OS:-2019}"
+OS="${LAB_OS:-2025}"
 RAM="${LAB_RAM:-4G}"
-DISK="${LAB_DISK:-40G}"
+DISK="${LAB_DISK:-60G}"
 PORT="${LAB_PORT:-8080}"
 BIND="${LAB_BIND:-127.0.0.1}"
+WINRM_PORT="${LAB_WINRM_PORT:-15997}"
 RDP_PORT="${LAB_RDP_PORT:-3389}"
 DISPLAY_MODE="${LAB_DISPLAY:-cocoa}"
+IMAGE_INDEX="${LAB_IMAGE_INDEX:-2}"
+COMPUTERNAME="${LAB_COMPUTERNAME:-WS2025LAB}"
 
 die() { echo "lab/macos: $*" >&2; exit 1; }
 
@@ -190,6 +203,51 @@ build_oem_disk() {
     echo "$img"
 }
 
+build_unattend_iso() {
+    local pass="$1"
+    [ -f "$AUTOUNATTEND_TPL" ] || die "Autounattend.xml template not found at $AUTOUNATTEND_TPL"
+    if [[ "$pass" == *"|"* || "$pass" == *"&"* || "$pass" == *"\\"* ]]; then
+        die "LAB_PASS cannot contain '|', '&', or '\\' (per lab/LAB.md)"
+    fi
+    local staging="$STORAGE/unattend"
+    local img="$STORAGE/unattend.iso"
+    rm -rf "$staging" "$img"
+    mkdir -p "$staging"
+    sed -e "s|@@PASSWORD@@|${pass}|g" \
+        -e "s|@@COMPUTERNAME@@|${COMPUTERNAME}|g" \
+        -e "s|@@IMAGEINDEX@@|${IMAGE_INDEX}|g" \
+        "$AUTOUNATTEND_TPL" > "$staging/Autounattend.xml"
+    chmod 600 "$staging/Autounattend.xml"
+    hdiutil makehybrid -iso -joliet -default-volume-name UNATTEND -o "$img" "$staging" >/dev/null 2>&1
+    chmod 600 "$img"
+    echo "$img"
+}
+
+wait_for_winrm_qemu() {
+    local wait_secs="$1" winrm_port="$2"
+    local elapsed=0 code=""
+    if [ "$wait_secs" -le 0 ]; then
+        return 0
+    fi
+    echo "lab/macos: waiting for WinRM on http://127.0.0.1:${winrm_port}/wsman (HTTP 405 = ready, timeout ${wait_secs}s)..."
+    while [ "$elapsed" -lt "$wait_secs" ]; do
+        if ! qemu_running; then
+            echo "lab/macos: QEMU exited while waiting for WinRM. Last log lines:" >&2
+            tail -n 30 "$QEMU_LOG_FILE" >&2 || true
+            return 1
+        fi
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${winrm_port}/wsman" || true)"
+        if [ "$code" = "405" ]; then
+            echo "lab/macos: WinRM is ready (HTTP 405). Next: LAB_PASS='<password>' $0 provision"
+            return 0
+        fi
+        sleep 10
+        elapsed=$((elapsed + 10))
+    done
+    echo "lab/macos: WinRM did not return HTTP 405 within ${wait_secs}s (last HTTP '$code'); VM is still running (pid $(qemu_pid || echo '?'))."
+    return 0
+}
+
 wait_for_iis_qemu() {
     local wait_secs="$1" probe_host="$2" http_port="$3"
     local elapsed=0 code=""
@@ -249,6 +307,7 @@ cmd_qemu_up() {
     cpus="${LAB_CPUS:-$default_cpus}"
 
     # Decide which disk image and guest architecture to launch.
+    local unattend_iso="" bios_mode=0
     if [ -n "${LAB_DISK_IMAGE:-}" ]; then
         disk="$LAB_DISK_IMAGE"
         [ -f "$disk" ] || die "LAB_DISK_IMAGE not found: $disk"
@@ -258,21 +317,34 @@ cmd_qemu_up() {
         else
             disk_mode="qcow2"
         fi
+    elif [ -z "$iso" ] && [ -f "$STORAGE/server2025.qcow2" ]; then
+        disk="$STORAGE/server2025.qcow2"
+        guest_arch="x86_64"
+        disk_mode="bios-unattend"
+        bios_mode=1
     elif [ -z "$iso" ] && { [ -z "${LAB_ARCH:-}" ] || [ "${LAB_ARCH:-}" = "x86_64" ] || [ "${LAB_ARCH:-}" = "amd64" ]; } && [ -f "$STORAGE/data.img" ]; then
         disk="$STORAGE/data.img"
         guest_arch="x86_64"
         disk_mode="raw-virtio"
     else
-        guest_arch="${LAB_ARCH:-$host_arch}"
-        disk="$STORAGE/windows-qemu-${guest_arch}.qcow2"
-        disk_mode="qcow2"
+        if [ -n "$iso" ] && [ -n "${LAB_PASS:-}" ] && { [ -z "${LAB_ARCH:-}" ] || [ "${LAB_ARCH:-}" = "x86_64" ] || [ "${LAB_ARCH:-}" = "amd64" ]; }; then
+            guest_arch="x86_64"
+            disk="$STORAGE/server2025.qcow2"
+            disk_mode="bios-unattend"
+            bios_mode=1
+        else
+            guest_arch="${LAB_ARCH:-$host_arch}"
+            disk="$STORAGE/windows-qemu-${guest_arch}.qcow2"
+            disk_mode="qcow2"
+        fi
         if [ ! -f "$disk" ]; then
             if [ -z "$iso" ]; then
                 die "no VM disk found in $STORAGE. Either:
-  1) Pass a Windows ISO for native HVF speed (recommended):
+  1) Unattended Windows Server 2025 install (per lab/LAB.md):
+       LAB_ISO=/path/to/SERVER_EVAL_x64FRE_en-us.iso LAB_PASS='LabPass123!' $0 up
+  2) Pass a Windows 11 ARM64 ISO for native Apple HVF speed:
        LAB_ISO=/path/to/Win11_ARM64.iso $0 up
-     (or Intel/x64: LAB_ARCH=x86_64 LAB_ISO=/path/to/SERVER_EVAL_x64.iso $0 up)
-  2) Or bootstrap Windows Server 2019 automatically once via Docker, then switch to QEMU:
+  3) Or bootstrap Windows Server automatically via Docker:
        LAB_BACKEND=docker $0 up"
             fi
             [ -f "$iso" ] || die "ISO not found: $iso"
@@ -281,8 +353,25 @@ cmd_qemu_up() {
         fi
     fi
 
+    if [ -f "$QEMU_BIOS_MARKER" ] && [ "$disk_mode" = "qcow2" ]; then
+        disk_mode="bios-unattend"
+        bios_mode=1
+    fi
+
     PORT="$(resolve_port LAB_PORT "${LAB_PORT:-}" "$PORT")"
+    WINRM_PORT="$(resolve_port LAB_WINRM_PORT "${LAB_WINRM_PORT:-}" "$WINRM_PORT")"
     RDP_PORT="$(resolve_port LAB_RDP_PORT "${LAB_RDP_PORT:-}" "$RDP_PORT")"
+
+    local restrict_mode="${LAB_RESTRICT:-}"
+    if [ -z "$restrict_mode" ]; then
+        if [ -n "$iso" ] && [ "$bios_mode" -eq 1 ]; then
+            # Keep machine off internet during install (per lab/LAB.md section 2).
+            restrict_mode="on"
+        else
+            # Allow guest -> host gateway (10.0.2.2) at runtime (per lab/LAB.md section 3).
+            restrict_mode="off"
+        fi
+    fi
 
     local vnc_port="" vnc_disp=""
     local display_args=()
@@ -306,9 +395,15 @@ cmd_qemu_up() {
     esac
 
     oem_img="$(build_oem_disk)"
+    if [ -n "$iso" ] && [ -n "${LAB_PASS:-}" ] && [ "$bios_mode" -eq 1 ]; then
+        unattend_iso="$(build_unattend_iso "$LAB_PASS")"
+    fi
     rm -f "$QEMU_MON_SOCK"
 
-    local net_args="user,id=net0,hostfwd=tcp:${BIND}:${PORT}-:80,hostfwd=tcp:127.0.0.1:${RDP_PORT}-:3389"
+    local net_args="user,id=net0,hostfwd=tcp:${BIND}:${PORT}-:80,hostfwd=tcp:127.0.0.1:${WINRM_PORT}-:5985,hostfwd=tcp:127.0.0.1:${RDP_PORT}-:3389"
+    if [ "$restrict_mode" = "on" ]; then
+        net_args="user,id=net0,restrict=on,hostfwd=tcp:${BIND}:${PORT}-:80,hostfwd=tcp:127.0.0.1:${WINRM_PORT}-:5985,hostfwd=tcp:127.0.0.1:${RDP_PORT}-:3389"
+    fi
     local qemu_cmd=()
 
     if [ "$guest_arch" = "arm64" ] || [ "$guest_arch" = "aarch64" ]; then
@@ -420,6 +515,40 @@ cmd_qemu_up() {
                     -device ide-cd,drive=cd0,bootindex=1
                 )
             fi
+        elif [ "$disk_mode" = "bios-unattend" ]; then
+            # BIOS + MBR + IDE + e1000 layout matching lab/LAB.md section 2 & 3.
+            local accel_args=(-accel tcg,thread=multi -cpu max)
+            if [ "$host_arch" = "x86_64" ]; then
+                accel_args=(-accel hvf -cpu host)
+            fi
+
+            qemu_cmd=(
+                qemu-system-x86_64
+                -name "iisniper-lab-macos"
+                -machine pc
+                "${accel_args[@]}"
+                -m "$RAM"
+                -smp "$cpus"
+                -drive "file=$disk,if=ide,index=0,media=disk,cache=writeback,aio=threads"
+                -device e1000,netdev=net0
+                -netdev "$net_args"
+                -boot order=c
+                -vga std
+                -rtc base=localtime
+                -monitor "unix:${QEMU_MON_SOCK},server=on,wait=off,nodelay=on"
+                -pidfile "$QEMU_PID_FILE"
+                "${display_args[@]}"
+            )
+            if [ -n "$iso" ]; then
+                [ -f "$iso" ] || die "ISO not found: $iso"
+                qemu_cmd+=(-drive "file=$iso,if=ide,index=2,media=cdrom,readonly=on")
+            fi
+            if [ -n "$unattend_iso" ]; then
+                qemu_cmd+=(-drive "file=$unattend_iso,if=ide,index=3,media=cdrom,readonly=on")
+            else
+                qemu_cmd+=(-drive "file=$oem_img,if=ide,index=3,media=cdrom,readonly=on")
+            fi
+            touch "$QEMU_BIOS_MARKER"
         else
             fw_code="$(find_qemu_fw edk2-x86_64-code.fd)" || die "edk2-x86_64-code.fd not found; install qemu via Homebrew"
             fw_vars="$STORAGE/edk2-x86_64-vars.fd"
@@ -466,9 +595,9 @@ cmd_qemu_up() {
         accel_label="Apple HVF (hardware accelerated)"
     fi
 
-    echo "lab/macos: launching native QEMU (host=$host_arch, guest=$guest_arch, accel=$accel_label, cpus=$cpus, ram=$RAM)"
+    echo "lab/macos: launching native QEMU (host=$host_arch, guest=$guest_arch, accel=$accel_label, cpus=$cpus, ram=$RAM, restrict=$restrict_mode)"
     echo "lab/macos: disk -> $disk"
-    echo "lab/macos: HTTP -> http://${probe_host}:${PORT} | RDP -> 127.0.0.1:${RDP_PORT}${vnc_port:+ | VNC -> 127.0.0.1:${vnc_port}} | display=${DISPLAY_MODE}"
+    echo "lab/macos: HTTP -> http://${probe_host}:${PORT} | WinRM -> http://127.0.0.1:${WINRM_PORT}/wsman | RDP -> 127.0.0.1:${RDP_PORT}${vnc_port:+ | VNC -> 127.0.0.1:${vnc_port}} | display=${DISPLAY_MODE}"
 
     : > "$QEMU_LOG_FILE"
     rm -f "$QEMU_PID_FILE"
@@ -503,8 +632,10 @@ cmd_qemu_up() {
 
     cat > "$QEMU_ENV_FILE" <<EOF
 PORT=$PORT
+WINRM_PORT=$WINRM_PORT
 RDP_PORT=$RDP_PORT
 VNC_PORT=$vnc_port
+RESTRICT=$restrict_mode
 DISPLAY=$DISPLAY_MODE
 ARCH=$guest_arch
 DISK=$disk
@@ -512,8 +643,13 @@ CPUS=$cpus
 RAM=$RAM
 EOF
 
-    echo "lab/macos: QEMU started (pid $pid). Once Windows boots, setup.ps1 runs automatically (or run it from the LABOEM drive)."
-    wait_for_iis_qemu "$wait_secs" "$probe_host" "$PORT"
+    if [ -n "$unattend_iso" ]; then
+        echo "lab/macos: QEMU started (pid $pid) in unattended install mode (restrict=$restrict_mode)."
+        wait_for_winrm_qemu "$wait_secs" "$WINRM_PORT"
+    else
+        echo "lab/macos: QEMU started (pid $pid). Once Windows boots, setup.ps1 runs automatically (or run it from the LABOEM drive)."
+        wait_for_iis_qemu "$wait_secs" "$probe_host" "$PORT"
+    fi
 }
 
 cmd_docker_up() {
@@ -626,24 +762,99 @@ cmd_test() {
     (cd "$REPO_ROOT" && "$python" iisniper.py -u "http://$target" "${args[@]}" < /dev/null)
 }
 
+cmd_provision() {
+    need_macos
+    [ -n "${LAB_PASS:-}" ] || die "set LAB_PASS='<administrator password>' to provision over WinRM"
+    local qwinrm python="${PYTHON:-python3}"
+    qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
+    local winrm_url="http://127.0.0.1:${qwinrm}/wsman"
+    local code
+    code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$winrm_url" || true)"
+    [ "$code" = "405" ] || die "WinRM not ready at $winrm_url (HTTP '$code', expected 405)"
+
+    echo "lab/macos: running iis.ps1 over WinRM ($winrm_url)..."
+    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$LAB_PASS" "$LAB_SCRIPTS_DIR/iis.ps1"
+
+    echo "lab/macos: running finish.ps1 over WinRM (removing AutoAdminLogon and unattend copies)..."
+    "$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$LAB_PASS" "$LAB_SCRIPTS_DIR/finish.ps1"
+
+    # Remove host-side plain-text unattend files after provisioning (per lab/LAB.md).
+    rm -rf "$STORAGE/unattend" "$STORAGE/unattend.iso"
+
+    cmd_check
+}
+
+cmd_check() {
+    need_macos
+    local qport qwinrm probe_host python="${PYTHON:-python3}"
+    qport="$(qemu_env_get PORT || echo "$PORT")"
+    qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
+    probe_host="$(probe_host_for_bind)"
+
+    if [ -n "${LAB_PASS:-}" ]; then
+        local winrm_url="http://127.0.0.1:${qwinrm}/wsman"
+        local out
+        out="$("$python" "$LAB_SCRIPTS_DIR/winrm_exec.py" "$winrm_url" "$LAB_PASS" "$LAB_SCRIPTS_DIR/check.ps1")" || die "check.ps1 failed over WinRM"
+        printf '%s\n' "$out"
+
+        local sysweb webcfg httpst
+        sysweb="$(printf '%s\n' "$out" | awk -F= '$1=="SYSTEM_WEB"{print $2}' | tr -d '\r')"
+        webcfg="$(printf '%s\n' "$out" | awk -F= '$1=="WEB_CONFIG"{print $2}' | tr -d '\r')"
+        httpst="$(printf '%s\n' "$out" | awk -F= '$1=="HTTP_STATUS"{print $2}' | tr -d '\r')"
+        mkdir -p "$SHARED"
+        if [ -n "$sysweb" ]; then
+            printf '%s\n' "$sysweb" > "$SHARED/system-web-version.txt"
+            local state
+            state="$(patch_state "$sysweb")"
+            echo "lab/macos: System.Web.dll $sysweb -> $state"
+            [ "$state" = "unpatched" ] || die "VM is already patched ($sysweb); use an unpatched pre-December 2026 image"
+        fi
+        [ "$webcfg" = "False" ] || die "expected C:\\inetpub\\wwwroot\\web.config to be False, got '$webcfg'"
+        [ "$httpst" = "200" ] || die "expected guest HTTP 200 on http://127.0.0.1/, got '$httpst'"
+
+        printf '%s\n' "$out" | awk -F= '$1=="WINSXS"{print $2}' | tr -d '\r' > "$CANDIDATES"
+        [ -s "$CANDIDATES" ] || die "no netfx4-aspnet_webadmin WinSxS directories containing default.aspx found"
+        echo "lab/macos: $(wc -l < "$CANDIDATES" | tr -d ' ') WinSxS directories written to $CANDIDATES"
+    else
+        local code
+        code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://${probe_host}:${qport}/" || true)"
+        echo "lab/macos: HTTP http://${probe_host}:${qport}/ -> ${code:-000} (expected: 200)"
+        if [ -f "$SHARED/system-web-version.txt" ]; then
+            local version state
+            version="$(tr -d '\r\n' < "$SHARED/system-web-version.txt")"
+            state="$(patch_state "$version")"
+            echo "lab/macos: System.Web.dll $version -> $state"
+        fi
+        if [ -s "$CANDIDATES" ]; then
+            echo "lab/macos: WinSxS candidates -> $(wc -l < "$CANDIDATES" | tr -d ' ') ($CANDIDATES)"
+        else
+            echo "lab/macos: tip: pass LAB_PASS='<password>' $0 check to run full Section 4 checks over WinRM"
+        fi
+    fi
+}
+
 cmd_status() {
     need_macos
     local active=0
     if qemu_running; then
         active=1
-        local pid qport qrdp qvnc qdisp qarch qdisk probe_host code
+        local pid qport qwinrm qrdp qvnc qrest qdisp qarch qdisk probe_host code wcode
         pid="$(qemu_pid)"
         qport="$(qemu_env_get PORT || echo "$PORT")"
+        qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
         qrdp="$(qemu_env_get RDP_PORT || echo "$RDP_PORT")"
         qvnc="$(qemu_env_get VNC_PORT || echo "")"
+        qrest="$(qemu_env_get RESTRICT || echo "off")"
         qdisp="$(qemu_env_get DISPLAY || echo "?")"
         qarch="$(qemu_env_get ARCH || echo "?")"
         qdisk="$(qemu_env_get DISK || echo "?")"
         probe_host="$(probe_host_for_bind)"
         code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://${probe_host}:${qport}/" || true)"
-        echo "QEMU VM: running (pid $pid, arch=$qarch, display=$qdisp)"
+        wcode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${qwinrm}/wsman" || true)"
+        echo "QEMU VM: running (pid $pid, arch=$qarch, display=$qdisp, restrict=$qrest)"
         echo "  Disk:  $qdisk"
         echo "  HTTP:  http://${probe_host}:${qport}/ (status: ${code:-000})"
+        echo "  WinRM: http://127.0.0.1:${qwinrm}/wsman (status: ${wcode:-000}, 405=ready)"
         echo "  RDP:   127.0.0.1:${qrdp}"
         [ -n "$qvnc" ] && echo "  VNC:   127.0.0.1:${qvnc}"
     fi
@@ -716,6 +927,8 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
         up) cmd_up ;;
         qemu) cmd_qemu_up ;;
         docker-up) cmd_docker_up ;;
+        provision) cmd_provision ;;
+        check) cmd_check ;;
         test) cmd_test ;;
         status) cmd_status ;;
         logs) cmd_logs ;;

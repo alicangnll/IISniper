@@ -1,31 +1,37 @@
 # CVE-2026-142748 (NemesIIS) Lab — Linux
 
-CVE-2026-142748 yalnızca Microsoft IIS + .NET Framework (Windows çekirdeği) üzerinde tetiklenebildiği için Linux üzerinde native Windows container çalıştırılamaz. Bu klasör aynı zafiyetli ortamı **`dockurr/windows` (QEMU + KVM)** üzerinden tam otomatik kurar.
+[LAB.md](../LAB.md) gereksinimlerine uyumlu Linux lab kurulumudur (QEMU/KVM katılımsız kurulum veya `dockurr/windows` Docker).
 
-## Gereksinimler
-- Linux host ve aktif **KVM** (`/dev/kvm` erişimi)
-- Docker + `docker compose`
-- En az 4 GB boş RAM ve ~40 GB disk alanı
-
-## Kullanım
+## Seçenek 1: Yerel QEMU/KVM Katılımsız Kurulum (`lab/LAB.md` Bölüm 2 & 3)
 
 ```bash
-# 1) Windows Server 2019 VM'i başlatır, IIS + IIS-ASPNET45 kurar, Windows Update'i kapatır
-#    ve WinSxS adaylarını lab/linux/winsxs-lab.txt dosyasına yazar.
-#    İlk kurulum ISO indirme dahil ~10-15 dk sürer (izlemek için: http://127.0.0.1:8006).
-./lab/linux/lab.sh up
+# 1. Gereksinimler
+sudo apt install qemu-kvm genisoimage
+pip install pywinrm
 
-# 2) Testi çalıştır
-./lab/linux/lab.sh test
+# 2. Windows Server 2025 Evaluation ISO ile katılımsız kurulum
+#    LAB_IMAGE_INDEX=2 (Standard Desktop Experience) veya 3 (Datacenter Core)
+LAB_ISO=/path/to/26100.32230.260111-0550.lt_release_svc_refresh_SERVER_EVAL_x64FRE_en-us.iso \
+LAB_PASS='LabPass123!' \
+./lab/linux/lab.sh qemu
 
-# 3) Durdur (VM diskini saklar, sonraki açılış ~30 sn sürer)
+# 3. WinRM (127.0.0.1:15997/wsman -> HTTP 405) hazır olunca IIS + ASP.NET 4.x ve doğrulama:
+LAB_PASS='LabPass123!' ./lab/linux/lab.sh provision
+
+# 4. Makineyi kapatıp CD'siz ve restrict=off (10.0.2.2 geri dönüş ağı açık) olarak yeniden başlat:
 ./lab/linux/lab.sh down
+./lab/linux/lab.sh qemu
+```
 
-# VM diski dahil her şeyi silmek için:
-./lab/linux/lab.sh down --purge
+## Seçenek 2: Otomatik Docker Modu (`dockurr/windows` + KVM)
+
+```bash
+./lab/linux/lab.sh docker-up
+./lab/linux/lab.sh status
+./lab/linux/lab.sh down       # --purge ile VM diski de silinir
 ```
 
 ## Önemli Ayarlar
-- `LAB_OS=2019` (varsayılan, `2022` veya `2016` verilebilir)
-- `LAB_BIND=127.0.0.1` — **Uyarı:** Bu makine yamasız RCE barındırır; yalnızca kontrol ettiğiniz bir ağda farklı bir arayüze bağlayın.
-- `LAB_PORT=8080`, `LAB_RAM=4G`, `LAB_CPUS=2`, `LAB_DISK=40G`
+- `LAB_OS=2025` (varsayılan, `2022` / `2019` / `2016` verilebilir)
+- `LAB_DISK=60G`, `LAB_RAM=4G`, `LAB_CPUS=4`
+- `LAB_BIND=127.0.0.1` — **Uyarı:** Bu makine yamasızdır; yalnızca kontrol ettiğiniz bir test ağında farklı bir arayüze bağlayın.
