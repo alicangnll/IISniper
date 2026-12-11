@@ -35,7 +35,7 @@ CANDIDATES="$HERE/winsxs-lab.txt"
 
 OS="${LAB_OS:-2019}"
 RAM="${LAB_RAM:-4G}"
-CPUS="${LAB_CPUS:-2}"
+CPUS="${LAB_CPUS:-1}"
 DISK="${LAB_DISK:-40G}"
 PORT="${LAB_PORT:-8080}"
 BIND="${LAB_BIND:-127.0.0.1}"

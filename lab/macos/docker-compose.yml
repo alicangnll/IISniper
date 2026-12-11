@@ -10,7 +10,7 @@ services:
     environment:
       VERSION: "${LAB_OS:-2019}"
       RAM_SIZE: "${LAB_RAM:-4G}"
-      CPU_CORES: "${LAB_CPUS:-2}"
+      CPU_CORES: "${LAB_CPUS:-1}"
       DISK_SIZE: "${LAB_DISK:-40G}"
       DISK_FMT: "raw"
       ALLOCATE: "N"
