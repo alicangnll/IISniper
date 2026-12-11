@@ -1,0 +1,15 @@
+# Windows IIS + ASP.NET 4.x lab for Windows hosts (native Windows containers).
+# Switch Docker Desktop to Windows containers before running:
+#   docker compose up -d --build
+services:
+  iisniper-lab:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        os: "${LAB_OS:-ltsc2019}"
+        patchline: "${LAB_PATCHLINE:-20261110}"
+    image: "iisniper-lab-windows:${LAB_OS:-ltsc2019}-${LAB_PATCHLINE:-20261110}"
+    container_name: iisniper-lab-windows
+    ports:
+      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT:-8080}:80"
