@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
 
 # Remove automatic logon and unattend XML copies containing the Administrator password.
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' AutoAdminLogon '0'

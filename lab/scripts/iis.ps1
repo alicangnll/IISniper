@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Continue'
+$ProgressPreference = 'SilentlyContinue'
 
 # Disable Windows Update so the lab stays on the unpatched .NET Framework build.
 New-Item -Path "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" -Force | Out-Null

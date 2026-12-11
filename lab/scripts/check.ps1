@@ -1,4 +1,5 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 # Section 4 checks from lab/LAB.md.
 $sysWebPath = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\System.Web.dll"

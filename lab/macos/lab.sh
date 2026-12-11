@@ -805,10 +805,26 @@ cmd_test() {
     (cd "$REPO_ROOT" && "$python" iisniper.py -u "http://$target" "${args[@]}" < /dev/null)
 }
 
+pick_winrm_python() {
+    if [ -n "${PYTHON:-}" ]; then
+        echo "$PYTHON"
+        return 0
+    fi
+    local cand
+    for cand in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3; do
+        if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import winrm" >/dev/null 2>&1; then
+            echo "$cand"
+            return 0
+        fi
+    done
+    echo "python3"
+}
+
 cmd_provision() {
     need_macos
     local pass="${LAB_PASS:-LabPass123!}"
-    local qwinrm python="${PYTHON:-python3}"
+    local qwinrm python
+    python="$(pick_winrm_python)"
     qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
     local winrm_url="http://127.0.0.1:${qwinrm}/wsman"
     local code
@@ -825,11 +841,15 @@ cmd_provision() {
     rm -rf "$STORAGE/unattend" "$STORAGE/unattend.iso"
 
     LAB_PASS="$pass" cmd_check
+    if [ "$(qemu_env_get RESTRICT || true)" = "on" ]; then
+        echo "lab/macos: provisioning complete. Restart without install CDs and with restrict=off: $0 down && $0 qemu"
+    fi
 }
 
 cmd_check() {
     need_macos
-    local qport qwinrm probe_host python="${PYTHON:-python3}"
+    local qport qwinrm probe_host python
+    python="$(pick_winrm_python)"
     qport="$(qemu_env_get PORT || echo "$PORT")"
     qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
     probe_host="$(probe_host_for_bind)"
