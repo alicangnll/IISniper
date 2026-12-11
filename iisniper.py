@@ -2,6 +2,7 @@
 """
 NemesIIS - CVE-2026-142748 Pre-Auth RCE in Microsoft IIS + ASP.NET Framework
 mitsec / @ynsmroztas
+https://github.com/alicangnll
 """
 
 import argparse
@@ -41,6 +42,7 @@ BANNER = f"""
 {c('  ║', C.C)}  {c('NemesIIS', C.BOLD + C.W)}  {c('•', C.D)}  {c('CVE-2026-142748', C.Y)}
 {c('  ║', C.C)}  {c('Pre-Auth RCE', C.M)}  {c('•', C.D)}  {c('IIS + ASP.NET Framework', C.B)}
 {c('  ║', C.C)}  {c('mitsec', C.G)}  {c('/ @ynsmroztas', C.D)}
+{c('  ║', C.C)}  {c('@alicangnll', C.G)}  {c('/ https://github.com/alicangnll', C.D)}
 {c('  ╚═══════════════════════════════════════════════════════╝', C.C)}
 """
 

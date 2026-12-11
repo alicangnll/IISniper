@@ -411,7 +411,7 @@ IISniper/
 ## Developers
 
 - **mitsec** — [@ynsmroztas](https://github.com/ynsmroztas) / [Twitter](https://twitter.com/ynsmroztas)
-- **Alican Gönüllü** — [@alicangnll](https://github.com/alicangnll)
+- [@alicangnll](https://github.com/alicangnll)
 
 ---
 
