@@ -59,4 +59,4 @@ LAB_BACKEND=docker ./lab/macos/lab.sh up
 3. Oluşan `C:\lab-meta\winsxs-lab.txt` dosyasını `lab/macos/winsxs-lab.txt` konumuna kopyalayın.
 
 ## Güvenlik Uyarısı
-`LAB_BIND` varsayılan olarak `127.0.0.1` değerindedir. Bu makine yamasızdır; yalnızca izole test ağınızda çalıştırın.
+`LAB_BIND` varsayılan olarak `0.0.0.0` değerindedir (yalnızca yerelden erişim için `LAB_BIND=127.0.0.1` verebilirsiniz). Bu makine yamasızdır; yalnızca izole veya kontrol ettiğiniz test ağlarında çalıştırın.

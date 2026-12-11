@@ -19,7 +19,7 @@ services:
     cap_add:
       - NET_ADMIN
     ports:
-      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT:-8080}:80"
+      - "${LAB_BIND:-0.0.0.0}:${LAB_PORT:-8080}:80"
       - "127.0.0.1:${LAB_VNC_PORT:-8006}:8006"
       - "127.0.0.1:${LAB_RDP_PORT:-3389}:3389/tcp"
       - "127.0.0.1:${LAB_RDP_PORT:-3389}:3389/udp"

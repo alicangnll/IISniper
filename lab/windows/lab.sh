@@ -10,7 +10,7 @@
 #   LAB_OS=ltsc2019             Windows Server build (ltsc2019, ltsc2022, ltsc2025; default ltsc2019)
 #   LAB_PATCHLINE=20261110      Base image date tag (default 20261110)
 #   LAB_PORT=8080               Host HTTP port mapped to IIS port 80
-#   LAB_BIND=127.0.0.1          Host interface to bind HTTP port on (keep local unless on an isolated lab network)
+#   LAB_BIND=0.0.0.0            Host interface to bind HTTP port on (set 127.0.0.1 to restrict to localhost)
 
 set -euo pipefail
 
@@ -22,7 +22,7 @@ CANDIDATES="$HERE/winsxs-lab.txt"
 OS="${LAB_OS:-ltsc2019}"
 PATCHLINE="${LAB_PATCHLINE:-20261110}"
 PORT="${LAB_PORT:-8080}"
-BIND="${LAB_BIND:-127.0.0.1}"
+BIND="${LAB_BIND:-0.0.0.0}"
 
 die() { echo "lab/windows: $*" >&2; exit 1; }
 

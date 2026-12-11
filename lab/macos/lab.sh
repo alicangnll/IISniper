@@ -21,7 +21,7 @@
 #   LAB_CPUS=4                CPU cores allocated to the VM (default: 4 in QEMU, 1 in Docker)
 #   LAB_DISK=60G              Virtual disk size for fresh QEMU/Docker images (default 60G per lab/LAB.md)
 #   LAB_PORT=8080             Host HTTP port mapped to IIS port 80 (auto-picks next free port if busy)
-#   LAB_BIND=127.0.0.1        Host interface to bind HTTP port on (unpatched RCE: keep local!)
+#   LAB_BIND=0.0.0.0          Host interface to bind HTTP port on (set 127.0.0.1 to restrict to localhost)
 #   LAB_WINRM_PORT=15997      Host WinRM port mapped to guest TCP 5985 in QEMU mode
 #   LAB_RDP_PORT=3389         Host RDP port on 127.0.0.1 (auto-picks next free port if busy)
 #   LAB_VNC_PORT=5900         Host VNC port on 127.0.0.1 (QEMU default: 5900; Docker Web VNC default: 8006)
@@ -58,7 +58,7 @@ OS="${LAB_OS:-2025}"
 RAM="${LAB_RAM:-4G}"
 DISK="${LAB_DISK:-60G}"
 PORT="${LAB_PORT:-8080}"
-BIND="${LAB_BIND:-127.0.0.1}"
+BIND="${LAB_BIND:-0.0.0.0}"
 WINRM_PORT="${LAB_WINRM_PORT:-15997}"
 RDP_PORT="${LAB_RDP_PORT:-3389}"
 DISPLAY_MODE="${LAB_DISPLAY:-cocoa}"
@@ -640,7 +640,7 @@ cmd_qemu_up() {
 
     echo "lab/macos: launching native QEMU (host=$host_arch, guest=$guest_arch, accel=$accel_label, cpus=$cpus, ram=$RAM, restrict=$restrict_mode)"
     echo "lab/macos: disk -> $disk"
-    echo "lab/macos: HTTP -> http://${probe_host}:${PORT} | WinRM -> http://127.0.0.1:${WINRM_PORT}/wsman | RDP -> 127.0.0.1:${RDP_PORT}${vnc_port:+ | VNC -> 127.0.0.1:${vnc_port}} | display=${DISPLAY_MODE}"
+    echo "lab/macos: HTTP -> http://${BIND}:${PORT} (local: http://${probe_host}:${PORT}) | WinRM -> http://127.0.0.1:${WINRM_PORT}/wsman | RDP -> 127.0.0.1:${RDP_PORT}${vnc_port:+ | VNC -> 127.0.0.1:${vnc_port}} | display=${DISPLAY_MODE}"
 
     : > "$QEMU_LOG_FILE"
     rm -f "$QEMU_PID_FILE"
@@ -674,6 +674,7 @@ cmd_qemu_up() {
     fi
 
     cat > "$QEMU_ENV_FILE" <<EOF
+BIND=$BIND
 PORT=$PORT
 WINRM_PORT=$WINRM_PORT
 RDP_PORT=$RDP_PORT
@@ -727,7 +728,7 @@ cmd_docker_up() {
         vnc_port="$(resolve_port LAB_VNC_PORT "${LAB_VNC_PORT:-}" "$vnc_port")"
         RDP_PORT="$(resolve_port LAB_RDP_PORT "${LAB_RDP_PORT:-}" "$RDP_PORT")"
     fi
-    export LAB_PORT="$PORT" LAB_VNC_PORT="$vnc_port" LAB_RDP_PORT="$RDP_PORT" LAB_CPUS="$cpus"
+    export LAB_BIND="$BIND" LAB_PORT="$PORT" LAB_VNC_PORT="$vnc_port" LAB_RDP_PORT="$RDP_PORT" LAB_CPUS="$cpus"
 
     echo "lab/macos: starting Windows Server ${OS} via dockurr/windows (KVM=N software emulation)"
     echo "lab/macos: tip: for much faster performance use native QEMU ('$0 up' or '$0 qemu')"
@@ -901,8 +902,9 @@ cmd_status() {
     local active=0
     if qemu_running; then
         active=1
-        local pid qport qwinrm qrdp qvnc qrest qdisp qarch qdisk probe_host code wcode
+        local pid qbind qport qwinrm qrdp qvnc qrest qdisp qarch qdisk probe_host code wcode
         pid="$(qemu_pid)"
+        qbind="$(qemu_env_get BIND || echo "$BIND")"
         qport="$(qemu_env_get PORT || echo "$PORT")"
         qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
         qrdp="$(qemu_env_get RDP_PORT || echo "$RDP_PORT")"
@@ -911,12 +913,12 @@ cmd_status() {
         qdisp="$(qemu_env_get DISPLAY || echo "?")"
         qarch="$(qemu_env_get ARCH || echo "?")"
         qdisk="$(qemu_env_get DISK || echo "?")"
-        probe_host="$(probe_host_for_bind)"
+        probe_host="$(if [ "$qbind" = "0.0.0.0" ] || [ "$qbind" = "::" ]; then echo "127.0.0.1"; else echo "$qbind"; fi)"
         code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://${probe_host}:${qport}/" || true)"
         wcode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${qwinrm}/wsman" || true)"
         echo "QEMU VM: running (pid $pid, arch=$qarch, display=$qdisp, restrict=$qrest)"
         echo "  Disk:  $qdisk"
-        echo "  HTTP:  http://${probe_host}:${qport}/ (status: ${code:-000})"
+        echo "  HTTP:  http://${qbind}:${qport}/ (status: ${code:-000})"
         echo "  WinRM: http://127.0.0.1:${qwinrm}/wsman (status: ${wcode:-000}, 405=ready)"
         echo "  RDP:   127.0.0.1:${qrdp}"
         [ -n "$qvnc" ] && echo "  VNC:   127.0.0.1:${qvnc}"

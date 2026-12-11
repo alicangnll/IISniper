@@ -42,4 +42,4 @@ docker compose down
 - `LAB_OS=ltsc2019` — Base image Windows Server sürümü (`ltsc2019`, `ltsc2022`, `ltsc2025`). Host Windows sürümünüzle uyumlu olanı seçebilirsiniz.
 - `LAB_PATCHLINE=20261110` — Aralık 2026 yaması öncesi MCR image etiketi.
 - `LAB_PORT=8080` — Host HTTP portu (`lab.ps1`, varsayılan port doluysa otomatik bir sonraki boş portu seçer).
-- `LAB_BIND=127.0.0.1` — **Uyarı:** Bu makine yamasız IIS ortamı barındırır; yalnızca izole test ağlarında farklı bir arayüze bağlayın.
+- `LAB_BIND=0.0.0.0` (yalnızca yerelden erişim için `LAB_BIND=127.0.0.1`) — **Uyarı:** Bu makine yamasız IIS ortamı barındırır; yalnızca izole test/VPN ağlarında çalıştırın.

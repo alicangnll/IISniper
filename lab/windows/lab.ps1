@@ -14,7 +14,7 @@
       LAB_OS=ltsc2019         Windows Server base image (ltsc2019, ltsc2022, ltsc2025; default ltsc2019)
       LAB_PATCHLINE=20261110  Base image date tag (default 20261110)
       LAB_PORT=8080           Host HTTP port mapped to IIS port 80 (auto-picks next free port if unset and busy)
-      LAB_BIND=127.0.0.1      Host interface to bind HTTP port on (keep local unless on an isolated lab network)
+      LAB_BIND=0.0.0.0        Host interface to bind HTTP port on (set 127.0.0.1 to restrict to localhost)
 #>
 [CmdletBinding()]
 param(
@@ -34,7 +34,7 @@ $CandidatesFile = Join-Path $Here "winsxs-lab.txt"
 
 $Os = if ($env:LAB_OS) { $env:LAB_OS } else { "ltsc2019" }
 $Patchline = if ($env:LAB_PATCHLINE) { $env:LAB_PATCHLINE } else { "20261110" }
-$Bind = if ($env:LAB_BIND) { $env:LAB_BIND } else { "127.0.0.1" }
+$Bind = if ($env:LAB_BIND) { $env:LAB_BIND } else { "0.0.0.0" }
 $ExplicitPort = $env:LAB_PORT
 $Port = if ($ExplicitPort) { [int]$ExplicitPort } else { 8080 }
 

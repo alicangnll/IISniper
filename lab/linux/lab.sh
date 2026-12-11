@@ -18,7 +18,7 @@
 #   LAB_CPUS=4                CPU cores allocated to the VM (default 4)
 #   LAB_DISK=60G              Virtual disk size (default 60G per lab/LAB.md)
 #   LAB_PORT=18287            Host HTTP port mapped to IIS port 80 (QEMU default: 18287; Docker default: 8080)
-#   LAB_BIND=127.0.0.1        Host interface to bind HTTP port on (unpatched RCE: keep local!)
+#   LAB_BIND=0.0.0.0          Host interface to bind HTTP port on (set 127.0.0.1 to restrict to localhost)
 #   LAB_WINRM_PORT=15997      Host WinRM port mapped to guest TCP 5985 in QEMU mode
 #   LAB_VNC_PORT=8006         Docker Web VNC viewer port on 127.0.0.1
 #   LAB_RDP_PORT=3389         RDP port on 127.0.0.1
@@ -55,7 +55,7 @@ BACKEND="${LAB_BACKEND:-auto}"
 RAM="${LAB_RAM:-4G}"
 CPUS="${LAB_CPUS:-4}"
 DISK="${LAB_DISK:-60G}"
-BIND="${LAB_BIND:-127.0.0.1}"
+BIND="${LAB_BIND:-0.0.0.0}"
 WINRM_PORT="${LAB_WINRM_PORT:-15997}"
 VNC_PORT="${LAB_VNC_PORT:-8006}"
 WAIT_SECONDS="${LAB_WAIT_SECONDS:-1800}"
@@ -271,7 +271,7 @@ cmd_qemu_up() {
     fi
 
     echo "lab/linux: starting QEMU/KVM VM (cpus=$CPUS, ram=$RAM, restrict=$restrict_mode)"
-    echo "lab/linux: HTTP -> http://${probe_host}:${port} | WinRM -> http://127.0.0.1:${WINRM_PORT}/wsman"
+    echo "lab/linux: HTTP -> http://${BIND}:${port} (local: http://${probe_host}:${port}) | WinRM -> http://127.0.0.1:${WINRM_PORT}/wsman"
     nohup "${qemu_cmd[@]}" > "$QEMU_LOG_FILE" 2>&1 </dev/null &
 
     local i=0 pid=""
@@ -286,6 +286,7 @@ cmd_qemu_up() {
     [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || { cat "$QEMU_LOG_FILE" >&2 || true; die "QEMU failed to start"; }
 
     cat > "$QEMU_ENV_FILE" <<EOF
+BIND=$BIND
 PORT=$port
 WINRM_PORT=$WINRM_PORT
 RESTRICT=$restrict_mode
@@ -321,6 +322,7 @@ cmd_docker_up() {
     rm -f "$SHARED/ready.txt" "$SHARED/system-web-version.txt" "$SHARED/winsxs-raw.txt" "$SHARED/winsxs-lab.txt" "$SHARED/handlers-ok.txt"
 
     local port="${LAB_PORT:-8080}"
+    export LAB_BIND="$BIND" LAB_PORT="$port"
     echo "lab/linux: starting Windows Server ${OS} VM via dockurr/windows (KVM)"
     echo "lab/linux: watch install/boot progress in your browser at http://127.0.0.1:${VNC_PORT}"
     compose up -d
@@ -478,16 +480,17 @@ cmd_test() {
 
 cmd_status() {
     if qemu_running; then
-        local pid qport qwinrm qrest probe_host code wcode
+        local pid qbind qport qwinrm qrest probe_host code wcode
         pid="$(qemu_pid)"
+        qbind="$(qemu_env_get BIND || echo "$BIND")"
         qport="$(qemu_env_get PORT || echo 18287)"
         qwinrm="$(qemu_env_get WINRM_PORT || echo "$WINRM_PORT")"
         qrest="$(qemu_env_get RESTRICT || echo "off")"
-        probe_host="$(probe_host_for_bind)"
+        probe_host="$(if [ "$qbind" = "0.0.0.0" ] || [ "$qbind" = "::" ]; then echo "127.0.0.1"; else echo "$qbind"; fi)"
         code="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://${probe_host}:${qport}/" || true)"
         wcode="$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 "http://127.0.0.1:${qwinrm}/wsman" || true)"
         echo "QEMU/KVM VM: running (pid $pid, restrict=$qrest)"
-        echo "  HTTP:  http://${probe_host}:${qport}/ (status: ${code:-000})"
+        echo "  HTTP:  http://${qbind}:${qport}/ (status: ${code:-000})"
         echo "  WinRM: http://127.0.0.1:${qwinrm}/wsman (status: ${wcode:-000}, 405=ready)"
     fi
     if command -v docker >/dev/null 2>&1; then

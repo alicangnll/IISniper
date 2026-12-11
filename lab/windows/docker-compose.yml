@@ -12,4 +12,4 @@ services:
     image: "iisniper-lab-windows:${LAB_OS:-ltsc2019}-${LAB_PATCHLINE:-20261110}"
     container_name: iisniper-lab-windows
     ports:
-      - "${LAB_BIND:-127.0.0.1}:${LAB_PORT:-8080}:80"
+      - "${LAB_BIND:-0.0.0.0}:${LAB_PORT:-8080}:80"

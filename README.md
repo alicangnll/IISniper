@@ -14,6 +14,7 @@
   <a href="#how-it-works">How It Works</a> •
   <a href="#detection">Detection</a> •
   <a href="#lab">Lab</a> •
+  <a href="#developers">Developers</a> •
   <a href="#disclaimer">Disclaimer</a>
 </p>
 
@@ -347,11 +348,11 @@ See [lab/windows/README.md](lab/windows/README.md) for details.
 | `LAB_PASS` | `LabPass123!` | Administrator password for unattended install and WinRM provisioning |
 | `LAB_PORT` | `8080` (`18287` Linux QEMU) | Host HTTP port mapped to IIS port 80 (auto-picks next free port if busy on macOS/Windows) |
 | `LAB_WINRM_PORT` | `15997` | Host WinRM port mapped to guest TCP 5985 (QEMU mode) |
-| `LAB_BIND` | `127.0.0.1` | Host interface to bind HTTP on |
+| `LAB_BIND` | `0.0.0.0` | Host interface to bind HTTP on (set `127.0.0.1` to restrict to localhost) |
 | `LAB_RAM` / `LAB_CPUS` / `LAB_DISK` | `4G` / `4` / `60G` | VM resource sizing (QEMU / Docker VM) |
 | `LAB_DISPLAY` | `cocoa` (macOS) | QEMU display mode: `cocoa`, `vnc`, or `none` |
 
-> **Security notice:** The lab runs an intentionally unpatched IIS instance. All ports bind to `127.0.0.1` by default — keep it isolated to local or controlled test networks only.
+> **Security notice:** The lab runs an intentionally unpatched IIS instance. HTTP binds to `0.0.0.0` by default (override with `LAB_BIND=127.0.0.1` for localhost-only) while WinRM/RDP/VNC remain on `127.0.0.1` — keep it on isolated or controlled test/VPN networks only.
 
 ---
 
@@ -407,9 +408,10 @@ IISniper/
 
 ---
 
-## Author
+## Developers
 
-**mitsec** / [@ynsmroztas](https://twitter.com/ynsmroztas)
+- **mitsec** — [@ynsmroztas](https://github.com/ynsmroztas) / [Twitter](https://twitter.com/ynsmroztas)
+- **Alican Gönüllü** — [@alicangnll](https://github.com/alicangnll)
 
 ---
 

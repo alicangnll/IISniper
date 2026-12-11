@@ -34,4 +34,4 @@ LAB_PASS='LabPass123!' ./lab/linux/lab.sh provision
 ## Önemli Ayarlar
 - `LAB_OS=2025` (varsayılan, `2022` / `2019` / `2016` verilebilir)
 - `LAB_DISK=60G`, `LAB_RAM=4G`, `LAB_CPUS=4`
-- `LAB_BIND=127.0.0.1` — **Uyarı:** Bu makine yamasızdır; yalnızca kontrol ettiğiniz bir test ağında farklı bir arayüze bağlayın.
+- `LAB_BIND=0.0.0.0` (yalnızca yerelden erişim için `LAB_BIND=127.0.0.1`) — **Uyarı:** Bu makine yamasızdır; yalnızca kontrol ettiğiniz izole test/VPN ağlarında çalıştırın.
